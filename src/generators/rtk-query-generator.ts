@@ -133,7 +133,8 @@ ${paramsLines}
     : '';
 
   // 生成逐個導出（使用 as 切斷型別推導鏈）
-  // tuple 回傳（mutation, lazy query）使用 as unknown as；object 回傳（query）使用 as
+  // tuple 回傳（mutation, lazy query）使用 as unknown as；object 回傳（query）使用 as；
+  // void query 需調整參數位置，改為包裝函式
   const hookExports = endpointInfos.map(info => {
     const capitalizedOperationName = info.operationName.charAt(0).toUpperCase() + info.operationName.slice(1);
     const argType = info.isVoidArg ? 'void' : `${httpClientTypeName}<${info.argTypeName}>`;
@@ -142,7 +143,10 @@ ${paramsLines}
     if (info.isQuery) {
       const regularHook = `use${capitalizedOperationName}Query`;
       if (info.isVoidArg) {
-        lines.push(`export const ${regularHook} = injectedRtkApi.${regularHook} as SimpleVoidQueryHook<${info.responseTypeName}>;`);
+        // SimpleVoidQueryHook 省略了 arg，但 RTK 的 hook 簽名是 (arg, options)，
+        // 不能只用 as 轉型，需包一層把 options 轉成 RTK 的第二個參數；
+        // 外層同樣用 as（RTK 的 data 是 optional，直接標註型別會不相容）
+        lines.push(`export const ${regularHook} = ((options) => injectedRtkApi.${regularHook}(undefined, options)) as SimpleVoidQueryHook<${info.responseTypeName}>;`);
       } else {
         lines.push(`export const ${regularHook} = injectedRtkApi.${regularHook} as SimpleQueryHook<${info.responseTypeName}, ${argType}>;`);
       }

@@ -54,8 +54,18 @@ export type SimpleVoidQueryHook<TData> = (
   options?: RtkQueryBaseOptions
 ) => RtkQueryResult<TData>;
 
+/** lazy query 觸發函式的回傳值（對應 RTK 的 QueryActionCreatorResult） */
+export type RtkLazyQueryTriggerResult<TData> = Promise<{
+  data: TData | undefined;
+  error: unknown;
+  isSuccess: boolean;
+  isError: boolean;
+}> & {
+  unwrap: () => Promise<TData>;
+};
+
 export type SimpleLazyQueryHook<TData, TArg> = () => readonly [
-  (arg: TArg) => void,
+  (arg: TArg, preferCacheValue?: boolean) => RtkLazyQueryTriggerResult<TData>,
   RtkQueryResult<TData>
 ];
 

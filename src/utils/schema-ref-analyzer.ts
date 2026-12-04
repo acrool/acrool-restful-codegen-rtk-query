@@ -1,5 +1,6 @@
 import type { OpenAPIV3 } from 'openapi-types';
 import type { OperationDefinition } from '../types';
+import { getSchemaNameFromRef } from './schema-ref';
 
 /**
  * Schema 引用分析結果
@@ -20,9 +21,9 @@ function collectRefsFromSchema(schema: any, refs: Set<string>): void {
   if (!schema || typeof schema !== 'object') return;
 
   if (schema.$ref && typeof schema.$ref === 'string') {
-    const match = schema.$ref.match(/^#\/components\/schemas\/(.+)$/);
-    if (match) {
-      refs.add(match[1]);
+    const schemaName = getSchemaNameFromRef(schema.$ref);
+    if (schemaName !== null) {
+      refs.add(schemaName);
     }
   }
 
@@ -136,19 +137,27 @@ function resolveTransitiveDeps(
 
 /**
  * 分析所有 group 的 schema 引用，分類為 shared / group-local / unused
+ *
+ * `$ref` 與 allSchemas 使用 components.schemas 的 key，allSchemaNames 與回傳結果使用 alias 名稱，
+ * 兩者不同時（例如 `Ad-Link` → `AdLink`）以 schemaAliasMap 轉換。
  */
 export function analyzeSchemaRefs(
   groupOperations: Map<string, OperationDefinition[]>,
   allSchemas: Record<string, any>,
-  allSchemaNames: string[]
+  allSchemaNames: string[],
+  schemaAliasMap: Record<string, string> = {}
 ): SchemaRefAnalysis {
+  const toAliasName = (schemaName: string) => schemaAliasMap[schemaName] ?? schemaName;
+  const aliasToSchemaName = new Map(Object.entries(schemaAliasMap).map(([schemaName, alias]) => [alias, schemaName]));
+  const getRawSchema = (aliasName: string) => allSchemas[aliasToSchemaName.get(aliasName) ?? aliasName];
+
   // 步驟 1：收集每個 group 的完整引用（含遞迴依賴）
   const groupRefs = new Map<string, Set<string>>();
 
   for (const [groupKey, opDefs] of groupOperations) {
     const directRefs = collectDirectRefs(opDefs);
     const fullRefs = resolveTransitiveDeps(directRefs, allSchemas);
-    groupRefs.set(groupKey, fullRefs);
+    groupRefs.set(groupKey, new Set([...fullRefs].map(toAliasName)));
   }
 
   // 步驟 2：統計每個 schema 被多少個 group 引用
@@ -191,13 +200,13 @@ export function analyzeSchemaRefs(
     changed = false;
     for (const [groupKey, localSchemas] of groupLocalSchemas) {
       for (const schemaName of [...localSchemas]) {
-        const schema = allSchemas[schemaName];
+        const schema = getRawSchema(schemaName);
         if (!schema) continue;
 
-        const deps = new Set<string>();
-        collectRefsFromSchema(schema, deps);
+        const depSchemaNames = new Set<string>();
+        collectRefsFromSchema(schema, depSchemaNames);
 
-        for (const dep of deps) {
+        for (const dep of [...depSchemaNames].map(toAliasName)) {
           // 檢查 dep 是否是其他 group 的 local schema
           for (const [otherGroup, otherLocals] of groupLocalSchemas) {
             if (otherGroup !== groupKey && otherLocals.has(dep)) {
