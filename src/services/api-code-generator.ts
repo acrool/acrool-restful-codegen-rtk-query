@@ -109,7 +109,14 @@ export class ApiCodeGenerator {
     // 獲取操作定義以供類型生成使用
     const operationDefinitions = this.parserService.getOperationDefinitions(this.options.filterEndpoints);
 
-    return generateTypesFile(endpointInfos, generatorOptions, schemaInterfaces, operationDefinitions);
+    return generateTypesFile(
+      endpointInfos,
+      generatorOptions,
+      schemaInterfaces,
+      operationDefinitions,
+      undefined,
+      this.parserService.getSchemaAliasMap()
+    );
   }
 
 

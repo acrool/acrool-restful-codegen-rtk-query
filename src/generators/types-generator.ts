@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { GenerationOptions } from '../types';
+import { getSchemaNameFromRef } from '../utils/schema-ref';
 
 /**
  * 轉換類型名稱為大駝峰命名
@@ -115,7 +116,8 @@ export function generateTypesFile(
   _options: GenerationOptions,
   schemaInterfaces?: Record<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>,
   operationDefinitions?: any[],
-  localSchemaOptions?: LocalSchemaOptions
+  localSchemaOptions?: LocalSchemaOptions,
+  schemaAliasMap: Record<string, string> = {}
 ) {
   const localSchemaNames = localSchemaOptions?.localSchemaNames ?? new Set<string>();
   const localSchemaInterfaces = localSchemaOptions?.localSchemaInterfaces ?? {};
@@ -142,23 +144,9 @@ export function generateTypesFile(
     });
   }
 
-  // 判斷是否有 shared schema 類型需要引用（排除 local 之後仍有 shared 的情況）
-  const hasSharedSchemaTypes = schemaInterfaces && Object.keys(schemaInterfaces).some(
-    name => !localSchemaNames.has(name)
-  );
+  // schema key 與 alias 名稱不同時（例如 `Ad-Link` → `AdLink`），以 oazapfts 實際登記的名稱為準
+  Object.assign(schemaTypeMap, schemaAliasMap);
 
-  // 生成 import 語句
-  let importStatement = `/* eslint-disable */
-// [Warning] Generated automatically - do not edit manually
-
-`;
-
-  // 只有在有 shared schema 類型時才引入 schema.ts
-  if (hasSharedSchemaTypes) {
-    importStatement += `import * as Schema from "../schema";\n`;
-  }
-
-  importStatement += '\n';
 
   // 收集所有需要的類型定義
   const typeDefinitions: string[] = [];
@@ -266,7 +254,23 @@ export function generateTypesFile(
     );
   }
 
-  return importStatement + typeDefinitions.join('\n\n');
+  const body = typeDefinitions.join('\n\n');
+
+  // 只有實際引用到 Schema.* 時才引入 schema.ts
+  // （不能只看是否存在非 local 的 schema：未被引用的 schema 不會寫入 schema.ts，
+  //   全部 schema 都是 local 時 schema.ts 沒有任何 export）
+  const usesSharedSchema = /(^|[^\w$.])Schema\./m.test(body);
+
+  let importStatement = `/* eslint-disable */
+// [Warning] Generated automatically - do not edit manually
+
+`;
+  if (usesSharedSchema) {
+    importStatement += `import * as Schema from "../schema";\n`;
+  }
+  importStatement += '\n';
+
+  return importStatement + body;
 }
 
 /**
@@ -369,8 +373,10 @@ function generateResponseTypeContent(endpoint: EndpointInfo, operationDefinition
       if (jsonContent?.schema) {
         const schema = jsonContent.schema;
 
-        // 如果 schema 是 $ref 引用、array、或 primitive，直接使用 getTypeFromSchema
-        if (schema.$ref || schema.type !== 'object' || !schema.properties) {
+        // 如果 schema 是 $ref 引用、array、primitive，或帶有 oneOf / anyOf / allOf，直接使用 getTypeFromSchema
+        // （組合型別若走下方的逐一展開屬性，會只保留 properties 而遺失組合的部分）
+        const hasComposition = Boolean(schema.oneOf || schema.anyOf || schema.allOf);
+        if (schema.$ref || schema.type !== 'object' || !schema.properties || hasComposition) {
           const directType = getTypeFromSchema(schema, schemaTypeMap, 0, localSchemaNames);
           if (directType && directType !== 'any') {
             return { content: directType, isDirectType: true };
@@ -431,19 +437,28 @@ function getTypeFromSchema(schema: any, schemaTypeMap: Record<string, string> = 
 
   // 處理 $ref 引用
   if (schema.$ref) {
-    const refPath = schema.$ref;
-    if (refPath.startsWith('#/components/schemas/')) {
-      const originalTypeName = refPath.replace('#/components/schemas/', '');
+    const originalTypeName = getSchemaNameFromRef(schema.$ref);
+    if (originalTypeName !== null) {
       // 使用映射表查找實際的類型名稱，並轉換為大駝峰
       const actualTypeName = schemaTypeMap[originalTypeName] || originalTypeName;
       const pascalCaseTypeName = toPascalCase(actualTypeName);
       // 如果是 local schema，直接使用本地名稱；否則使用 Schema.TypeName
-      const baseType = localSchemaNames.has(originalTypeName)
+      // localSchemaNames 存的是 alias 名稱，需用 actualTypeName 比對
+      const baseType = localSchemaNames.has(actualTypeName)
         ? pascalCaseTypeName
         : `Schema.${pascalCaseTypeName}`;
       // 處理 nullable
       return schema.nullable ? `${baseType} | null` : baseType;
     }
+  }
+
+  // 處理 oneOf / anyOf / allOf
+  const compositionType = getCompositionType(schema, schemaTypeMap, indentLevel, localSchemaNames);
+  if (compositionType !== null) {
+    if (!schema.nullable) return compositionType;
+    // 只有組合出 union / intersection 時才需要括號，單一型別（例如 allOf 只包一個 $ref）不加
+    const needsParentheses = compositionType.includes('|') || compositionType.includes('&');
+    return needsParentheses ? `(${compositionType}) | null` : `${compositionType} | null`;
   }
 
   let baseType: string;
@@ -528,6 +543,37 @@ function getTypeFromSchema(schema: any, schemaTypeMap: Record<string, string> = 
 
   // 處理 nullable
   return schema.nullable ? `${baseType} | null` : baseType;
+}
+
+/**
+ * 處理 oneOf / anyOf / allOf 組合型別
+ *
+ * - oneOf / anyOf → 各成員以 ` | ` 串成 union
+ * - allOf → 各成員以 ` & ` 串成 intersection
+ * - 與組合關鍵字並列的 properties（所有變體共用的基底欄位）會以 ` & ` 併入
+ *
+ * @returns 組合後的型別；schema 沒有任何組合關鍵字時回傳 null
+ */
+function getCompositionType(schema: any, schemaTypeMap: Record<string, string>, indentLevel: number, localSchemaNames: Set<string>): string | null {
+  const { oneOf, anyOf, allOf, nullable: _nullable, ...baseSchema } = schema;
+  const toType = (member: any) => getTypeFromSchema(member, schemaTypeMap, indentLevel, localSchemaNames);
+  // 以 & 串接時，含 | 的成員需加括號以維持優先順序
+  const wrapUnion = (type: string) => (type.includes('|') ? `(${type})` : type);
+
+  const unions = [oneOf, anyOf]
+    .filter((members): members is any[] => Array.isArray(members) && members.length > 0)
+    .map(members => members.map(toType).join(' | '));
+  const intersections = Array.isArray(allOf) ? allOf.map(toType) : [];
+
+  if (unions.length === 0 && intersections.length === 0) return null;
+
+  const parts: string[] = [];
+  if (baseSchema.properties || baseSchema.additionalProperties) {
+    parts.push(toType({ ...baseSchema, type: 'object' }));
+  }
+  parts.push(...intersections, ...unions);
+
+  return parts.length === 1 ? parts[0] : parts.map(wrapUnion).join(' & ');
 }
 
 /**

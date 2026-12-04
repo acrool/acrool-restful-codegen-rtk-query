@@ -1,4 +1,5 @@
 import ApiGenerator from 'oazapfts/generate';
+import ts from 'typescript';
 import type { OpenAPIV3 } from 'openapi-types';
 import type { GenerationOptions } from '../types';
 import { getOperationDefinitions } from '../utils';
@@ -60,6 +61,27 @@ export class OpenApiParserService {
    */
   getApiGenerator(): ApiGenerator {
     return this.apiGen;
+  }
+
+  /**
+   * 取得 components.schemas key → 實際產出的 type alias 名稱
+   *
+   * oazapfts 會把 schema key 轉成合法識別字（例如 `Ad-Link` → `AdLink`、`TokenVO` → `TokenVo`），
+   * 名稱衝突時還會加上數字後綴，因此直接讀取它登記的對應，而不是自行推導。
+   * 需在 initialize() 之後呼叫。
+   */
+  getSchemaAliasMap(): Record<string, string> {
+    const aliasMap: Record<string, string> = {};
+    const schemas = this.apiGen.spec.components?.schemas ?? {};
+
+    Object.keys(schemas).forEach(schemaName => {
+      const typeName = this.apiGen.refs[`#/components/schemas/${schemaName}`]?.base.typeName;
+      if (typeName && ts.isIdentifier(typeName)) {
+        aliasMap[schemaName] = typeName.text;
+      }
+    });
+
+    return aliasMap;
   }
 
   /**

@@ -221,12 +221,14 @@ export class UnifiedCodeGenerator {
     // 獲取 OpenAPI 原始 schema 定義（用於遞迴分析 $ref 依賴）
     const rawSchemas = this.openApiDoc.components?.schemas ?? {};
     const allSchemaNames = Object.keys(this.schemaInterfaces);
+    const schemaAliasMap = this.parserService?.getSchemaAliasMap() ?? {};
 
     // 分析引用
     const analysis = analyzeSchemaRefs(
       this.groupOperationDefs,
       rawSchemas as Record<string, any>,
-      allSchemaNames
+      allSchemaNames,
+      schemaAliasMap
     );
 
     // 儲存 shared schema 名稱（供 generateSchemaContent 使用）
@@ -270,7 +272,8 @@ export class UnifiedCodeGenerator {
         {
           localSchemaInterfaces,
           localSchemaNames: localNames,
-        }
+        },
+        schemaAliasMap
       );
 
       group.content.files.types = newTypesContent;
