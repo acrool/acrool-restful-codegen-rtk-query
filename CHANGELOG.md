@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [1.6.0-alpha.0](https://github.com/reduxjs/redux-toolkit/compare/v1.5.0...v1.6.0-alpha.0) (2026-12-07)
+
+
+### Features
+
+* types-generator 支援 oneOf / anyOf / allOf，並修正 1.4.0 簡化 hook 的型別問題 ([3ae4f7f](https://github.com/reduxjs/redux-toolkit/commit/3ae4f7fda006dadef1f6f9546de87dc1586a879a)), closes [#5](https://github.com/reduxjs/redux-toolkit/issues/5)
+
 ## [1.5.0](https://github.com/reduxjs/redux-toolkit/compare/v1.4.0...v1.5.0) (2026-11-26)
 
 
