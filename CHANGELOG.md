@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [1.6.1](https://github.com/reduxjs/redux-toolkit/compare/v1.6.0...v1.6.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* types-generator 陣列元素是交集時加上括號 ([3fbee1a](https://github.com/reduxjs/redux-toolkit/commit/3fbee1a02302bddcb69e53f48ffe3d896377ae3b))
+
 ## [1.6.0](https://github.com/reduxjs/redux-toolkit/compare/v1.6.0-alpha.0...v1.6.0) (2026-12-07)
 
 ## [1.6.0-alpha.0](https://github.com/reduxjs/redux-toolkit/compare/v1.5.0...v1.6.0-alpha.0) (2026-12-07)
