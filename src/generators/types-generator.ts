@@ -432,7 +432,7 @@ function parseSchemaProperties(schema: any, schemaTypeMap: Record<string, string
  * @param schemaTypeMap 類型名稱映射表
  * @param indentLevel 縮排層級，用於格式化內嵌物件
  */
-function getTypeFromSchema(schema: any, schemaTypeMap: Record<string, string> = {}, indentLevel: number = 0, localSchemaNames: Set<string> = new Set()): string {
+export function getTypeFromSchema(schema: any, schemaTypeMap: Record<string, string> = {}, indentLevel: number = 0, localSchemaNames: Set<string> = new Set()): string {
   if (!schema) return 'any';
 
   // 處理 $ref 引用
@@ -483,8 +483,8 @@ function getTypeFromSchema(schema: any, schemaTypeMap: Record<string, string> = 
       break;
     case 'array':
       const itemType = schema.items ? getTypeFromSchema(schema.items, schemaTypeMap, indentLevel, localSchemaNames) : 'any';
-      // 如果 itemType 包含聯合類型（包含 |），需要加括號
-      const needsParentheses = itemType.includes('|');
+      // 元素是聯集（|）或最外層是交集（&）時要加括號，否則 [] 只套到最後一個成員
+      const needsParentheses = itemType.includes('|') || hasTopLevelIntersection(itemType);
       baseType = needsParentheses ? `(${itemType})[]` : `${itemType}[]`;
       break;
     case 'object':
@@ -543,6 +543,26 @@ function getTypeFromSchema(schema: any, schemaTypeMap: Record<string, string> = 
 
   // 處理 nullable
   return schema.nullable ? `${baseType} | null` : baseType;
+}
+
+/**
+ * 型別字串的最外層是不是交集（`A & B`）；物件、括號、泛型、字串裡的 & 不算
+ * @param type 型別字串
+ */
+function hasTopLevelIntersection(type: string): boolean {
+  let depth = 0;
+  let quote: string | null = null;
+  for (const char of type) {
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if ('{(<['.includes(char)) depth += 1;
+    else if ('})>]'.includes(char)) depth -= 1;
+    else if (char === '&' && depth === 0) return true;
+  }
+  return false;
 }
 
 /**
